@@ -1,7 +1,7 @@
 // ============================================================
 // pedidos.js — pedidos de materiais (coleção "orders")
 // ============================================================
-import { collection, doc, Timestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { collection, doc, Timestamp, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { app, esc, norm, toDate, qtyText, save, openModal, confirmDialog, emptyState, BTN_PRIMARY, BTN_SECONDARY } from './comum.js';
 
 let orders = [];
@@ -109,9 +109,43 @@ export function initOrders() {
     if (!btn) return;
     const order = orders.find(o => o.id === btn.dataset.deliver);
     if (!order || order.status === 'entregue') return;
-    if (!await confirmDialog('Confirmar entrega', `Confirmar a entrega do ${orderLabel(order.number)}?\n\nO estoque não é alterado automaticamente: registre a entrada dos materiais na aba Estoque.`, 'CONFIRMAR ENTREGA')) return;
-    save([['update', doc(app.db, 'orders', order.id), {
-      status: 'entregue', deliveredAt: Timestamp.now(), deliveredBy: app.getResponsible()
-    }]], `${orderLabel(order.number)} marcado como entregue.`);
+    if (!await confirmDialog('Confirmar entrega', `Confirmar a entrega do ${orderLabel(order.number)}?\n\nAs quantidades dos itens serão adicionadas automaticamente ao estoque.`, 'CONFIRMAR ENTREGA')) return;
+    const currentOrder = orders.find(o => o.id === order.id);
+    if (!currentOrder || currentOrder.status === 'entregue') return;
+
+    const ops = [
+      ['update', doc(app.db, 'orders', currentOrder.id), {
+        status: 'entregue', deliveredAt: Timestamp.now(), deliveredBy: app.getResponsible()
+      }]
+    ];
+    const stockById = new Map();
+    let missingCount = 0;
+
+    for (const line of (currentOrder.items || [])) {
+      const qty = Number(line.quantity);
+      if (!Number.isFinite(qty) || qty <= 0) continue;
+      const item = app.items.find(i => i.id === line.itemId);
+      if (!item) {
+        missingCount++;
+        continue;
+      }
+      const before = stockById.has(item.id) ? stockById.get(item.id) : (item.currentStock || 0);
+      const after = before + qty;
+      stockById.set(item.id, after);
+      ops.push([
+        'set',
+        doc(collection(app.db, 'movements')),
+        app.movementData({ ...item, name: item.name || line.name }, item.id, 'entrada', qty, before, after, '', `Entrega do ${orderLabel(currentOrder.number)}`)
+      ]);
+    }
+
+    for (const [itemId, after] of stockById) {
+      ops.push(['update', doc(app.db, 'items', itemId), { currentStock: after, updatedAt: serverTimestamp() }]);
+    }
+
+    const msg = missingCount > 0
+      ? `${orderLabel(currentOrder.number)} entregue. Estoque atualizado (${missingCount} item(ns) não encontrado(s) no cadastro).`
+      : `${orderLabel(currentOrder.number)} marcado como entregue e estoque atualizado.`;
+    save(ops, msg);
   });
 }

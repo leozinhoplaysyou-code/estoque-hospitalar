@@ -1538,7 +1538,7 @@ async function initApp() {
   handleInstallPrompt();
 
   // Dados compartilhados com os módulos
-  Object.assign(app, { db, showToast, getResponsible, render: renderCurrentView });
+  Object.assign(app, { db, showToast, getResponsible, movementData, render: renderCurrentView });
   itemPhotoField = photoField(DOM.itemPhotoBox);
 
   // Configurar event listeners
