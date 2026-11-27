@@ -1,0 +1,19 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Somente os usuários listados abaixo (UID do Firebase Authentication)
+    function autorizado() {
+      return request.auth != null && request.auth.uid in [
+        'COLE_O_UID_DA_PESSOA_1',
+        'COLE_O_UID_DA_PESSOA_2',
+        'COLE_O_UID_DA_PESSOA_3'
+      ];
+    }
+
+    match /{document=**} {
+      allow read, write: if autorizado();
+    }
+  }
+}

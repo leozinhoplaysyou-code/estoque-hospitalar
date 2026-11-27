@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hospital-estoque-v2';
+const CACHE_NAME = 'hospital-estoque-v3';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const STATIC_ASSETS = [
   './relatorios.js',
   './reinicio.js',
   './xlsx.js',
+  './login.js',
   './manifest.json',
   'https://cdn.tailwindcss.com',
   'https://cdn.jsdelivr.net/npm/chart.js@4'
@@ -22,7 +23,8 @@ const LOCAL_ASSETS = STATIC_ASSETS.filter(url => url.startsWith('./'));
 const EXTERNAL_ASSETS = [
   ...STATIC_ASSETS.filter(url => !url.startsWith('./')),
   'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js',
-  'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js'
+  'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js',
+  'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'
 ];
 
 self.addEventListener('install', event => {
@@ -47,6 +49,9 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
+  // Envios (login, renovação de sessão) vão direto para a rede
+  if (event.request.method !== 'GET') return;
+
   const url = new URL(event.request.url);
 
   // Network-first for Firebase/Firestore

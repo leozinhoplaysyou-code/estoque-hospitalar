@@ -651,5 +651,17 @@ body {
   .nav-btn { font-size: 8px; letter-spacing: -0.04em; }
 }
 
+/* Tela de login cobre o app até a autenticação */
+#login-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: var(--bg);
+  display: flex;
+  overflow-y: auto;
+  padding: 16px;
+}
+#login-screen.hidden { display: none; }
+
 /* Respeita a classe "hidden" nestes elementos */
 #fab-add-item.hidden, #pwa-install-banner.hidden { display: none; }

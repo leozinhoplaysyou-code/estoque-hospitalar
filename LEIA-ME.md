@@ -1,26 +1,39 @@
 # Estoque Ala — atualização
 
-## Como instalar
-1. Guarde uma cópia da pasta atual (para poder voltar atrás).
-2. **Regras do Firestore** (Console do Firebase → Firestore Database → Regras).
-   O app agora usa 4 coleções novas: `categories`, `baseItems`, `orders` e `settings`.
-   Se as suas regras liberam apenas `items` e `movements`, acrescente um bloco para
-   cada coleção nova, usando **a mesma condição** que você já usa em `items`:
+## Como instalar (com login)
+Faça nesta ordem. Termine antes de 19/12, quando vencem as regras provisórias.
 
-       match /categories/{id} { allow read, write: if <sua condição>; }
-       match /baseItems/{id}  { allow read, write: if <sua condição>; }
-       match /orders/{id}     { allow read, write: if <sua condição>; }
-       match /settings/{id}   { allow read, write: if <sua condição>; }
+1. **Sincronize os aparelhos:** abra o app atual com internet em cada um, para enviar o que estiver pendente.
+2. **Guarde uma cópia** dos arquivos e das regras atuais.
+3. **Ative o login:** console do Firebase → Authentication (Criação → Autenticação) → Começar →
+   Método de login → **E-mail/senha** → Ativar → Salvar. Não precisa ativar "link por e-mail".
+4. **Cadastre as pessoas:** Authentication → Usuários → **Adicionar usuário** (e-mail e senha inicial).
+   Copie o **UID** de cada uma (coluna "UID do usuário").
+5. **Publique os arquivos** no GitHub (Add file → Upload files → Commit changes), no mesmo endereço.
+6. **Teste:** abra o app, feche e abra de novo, entre com seu usuário e confira os itens.
+7. **Publique as regras:** abra `firestore-regras.txt`, troque os textos `COLE_O_UID_...` pelos UIDs
+   (entre aspas simples, separados por vírgula; apague as linhas que sobrarem) e cole em
+   Firestore Database → Regras → **Publicar**.
+8. **Confira:** o app deve continuar mostrando os dados. Peça a cada pessoa que entre.
 
-   Se as regras já cobrem todos os documentos (`match /{document=**}`), nada muda.
-3. Substitua os arquivos no mesmo endereço de hospedagem. Mantenha o mesmo endereço.
-4. Com internet, abra o app, feche e abra de novo em cada aparelho.
-   Não é preciso limpar dados nem desinstalar.
+Até o passo 7 o banco continua aberto, com as regras antigas.
+
+Opcional: em Authentication → Configurações → Ações do usuário, desmarque a criação de contas
+(sign-up). As regras já bloqueiam quem não está na lista.
+
+### Depois
+- **Nova pessoa:** cadastre o usuário, acrescente o UID nas regras e publique.
+- **Retirar acesso:** apague o UID das regras, publique e desative o usuário. Um aparelho que ela
+  já usava pode conservar uma cópia local dos dados.
+- **Código na tela "não autorizado":** é o UID; acrescente-o às regras.
+- Todos os usuários autorizados podem fazer tudo. O reinício do histórico continua pedindo a senha.
+- O primeiro acesso precisa de internet. Depois a sessão fica salva no aparelho.
+- Antes de **Sair**, esteja online para sincronizar.
 
 ## Arquivos
 Alterados: `index.html`, `app.js`, `style.css`, `sw.js`
 Novos: `comum.js`, `categorias.js`, `catalogo.js`, `itens-base.js`, `fotos.js`,
-`pedidos.js`, `relatorios.js`, `reinicio.js`, `xlsx.js`, `LEIA-ME.md`
+`pedidos.js`, `relatorios.js`, `reinicio.js`, `xlsx.js`, `login.js`, `firestore-regras.txt`, `LEIA-ME.md`
 Sem alteração: `manifest.json`, `icons/`
 
 ## Onde estão as funções
@@ -70,7 +83,7 @@ histórico, consumo, sugestões e relatórios passam a considerar só o que vier
 antigos **permanecem no banco**, apenas deixam de aparecer. Estoque, itens, categorias, itens-base,
 fotos e pedidos não são tocados.
 A senha não aparece na tela (o código guarda só um resumo dela), mas essa proteção evita uso
-indevido casual, não um usuário com conhecimento técnico: o app não tem login.
+indevido casual; um usuário autorizado com conhecimento técnico conseguiria contorná-la.
 
 ## Correções feitas no caminho
 - Editar um item com vários lotes apagava os demais.
@@ -82,4 +95,4 @@ indevido casual, não um usuário com conhecimento técnico: o app não tem logi
 
 ## Se precisar voltar à versão anterior
 Os dados continuam compatíveis, mas a versão antiga mostra os "ajustes" como entradas.
-Para o app antigo voltar aos aparelhos, mude `CACHE_NAME` no `sw.js` antigo (ex.: `-v3`).
+Para o app antigo voltar aos aparelhos, mude `CACHE_NAME` no `sw.js` antigo (ex.: `-v4`) e restaure as regras anteriores.

@@ -18,6 +18,7 @@ import { setOrderDocs, renderOrders, initOrders } from './pedidos.js';
 import { renderReports, initReports } from './relatorios.js';
 import { resetHistory } from './reinicio.js';
 import { photoField } from './fotos.js';
+import { initLogin, showBlocked } from './login.js';
 
 // === CONFIGURAÇÃO FIREBASE ===
 // ⚠️ SUBSTITUA os valores abaixo pelas credenciais do SEU projeto Firebase.
@@ -257,6 +258,7 @@ function subscribeToItems() {
     renderCurrentView();
   }, (error) => {
     console.error('Erro ao escutar itens:', error);
+    if (error.code === 'permission-denied') showBlocked();
   });
 }
 
@@ -1542,10 +1544,12 @@ async function initApp() {
   // Configurar event listeners
   setupEventListeners();
 
-  // Iniciar listeners do Firestore
-  subscribeToItems();
-  subscribeToMovements();
-  subscribeToExtras();
+  // Os dados só são carregados depois do login
+  initLogin(firebaseApp, () => {
+    subscribeToItems();
+    subscribeToMovements();
+    subscribeToExtras();
+  });
 
   // Carregar feriados (async, sem bloquear)
   loadHolidays().catch(err => console.warn('Falha ao carregar feriados:', err));
