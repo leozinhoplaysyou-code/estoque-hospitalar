@@ -7,9 +7,17 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  collection, doc, addDoc, updateDoc, deleteDoc, getDocs, onSnapshot,
-  query, orderBy, where, limit, Timestamp, serverTimestamp
+  collection, doc, deleteDoc, onSnapshot,
+  query, orderBy, limit, Timestamp, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+
+import { app, esc, save, writeError, toDate, unitOptions } from './comum.js';
+import { setCategoryDocs, categoryOptions, categoryBadge, categoryNameById, matchesCategory, refreshSelect, openCategories } from './categorias.js';
+import { setBaseItemDocs, renderBaseItems, initBaseItems } from './itens-base.js';
+import { setOrderDocs, renderOrders, initOrders } from './pedidos.js';
+import { renderReports, initReports } from './relatorios.js';
+import { resetHistory } from './reinicio.js';
+import { photoField } from './fotos.js';
 
 // === CONFIGURAÇÃO FIREBASE ===
 // ⚠️ SUBSTITUA os valores abaixo pelas credenciais do SEU projeto Firebase.
@@ -34,27 +42,20 @@ const db = initializeFirestore(firebaseApp, {
 // ============================================================
 let items = [];
 let movements = [];
+let allMovements = [];
+let itemPhotoField = null;
+let editingOriginal = null;
 let currentTab = 'inicio';
 let holidays = [];
 let dismissedSuggestions = JSON.parse(localStorage.getItem('dismissedSuggestions') || '[]');
 let showDismissed = false;
 let isOnline = navigator.onLine;
-let chartABC = null;
-let chartMonthly = null;
 let movementsLimit = 100;
 let deferredInstallPrompt = null;
 
 const DAYS_PT = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
 const DAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const MONTHS_PT = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
-
-const CATEGORY_COLORS = {
-  'Descartáveis': { bg: 'bg-blue-100', text: 'text-blue-700' },
-  'Curativos': { bg: 'bg-purple-100', text: 'text-purple-700' },
-  'EPIs': { bg: 'bg-amber-100', text: 'text-amber-700' },
-  'Medicamentos': { bg: 'bg-emerald-100', text: 'text-emerald-700' },
-  'Outros': { bg: 'bg-slate-100', text: 'text-slate-600' }
-};
 
 // Referências do DOM (serão inicializadas no DOMContentLoaded/init)
 let DOM = {};
@@ -80,10 +81,6 @@ function cacheDOMRefs() {
     historyTypeFilter: document.getElementById('history-type-filter'),
     btnExportHistory: document.getElementById('btn-export-history'),
     btnLoadMore: document.getElementById('btn-load-more-history'),
-    chartABCCanvas: document.getElementById('chart-abc'),
-    chartMonthlyCanvas: document.getElementById('chart-monthly'),
-    reportMonthFilter: document.getElementById('report-month-filter'),
-    reportCategoryFilter: document.getElementById('report-category-filter'),
     modalOverlay: document.getElementById('modal-overlay'),
     modalTitle: document.getElementById('modal-title'),
     itemForm: document.getElementById('item-form'),
@@ -95,9 +92,8 @@ function cacheDOMRefs() {
     itemMinStock: document.getElementById('item-min-stock'),
     itemLot: document.getElementById('item-lot'),
     itemExpiry: document.getElementById('item-expiry'),
-    itemPhoto: document.getElementById('item-photo'),
-    photoPreview: document.getElementById('photo-preview'),
-    photoPlaceholder: document.getElementById('photo-placeholder'),
+    itemNote: document.getElementById('item-note'),
+    itemPhotoBox: document.getElementById('item-photo-field'),
     btnCloseModal: document.getElementById('btn-close-modal'),
     btnCancelItem: document.getElementById('btn-cancel-item'),
     modalQtyOverlay: document.getElementById('modal-qty-overlay'),
@@ -125,7 +121,9 @@ function cacheDOMRefs() {
       estoque: document.getElementById('section-estoque'),
       sugestoes: document.getElementById('section-sugestoes'),
       relatorios: document.getElementById('section-relatorios'),
-      historico: document.getElementById('section-historico')
+      historico: document.getElementById('section-historico'),
+      pedidos: document.getElementById('section-pedidos'),
+      base: document.getElementById('section-base')
     }
   };
 }
@@ -201,68 +199,49 @@ function getShift() {
 }
 
 // ============================================================
-// COMPRESSÃO DE FOTO
-// ============================================================
-function compressPhoto(file, maxWidth = 400, maxHeight = 400, quality = 0.6) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        let w = img.width;
-        let h = img.height;
-
-        if (w > maxWidth || h > maxHeight) {
-          const ratio = Math.min(maxWidth / w, maxHeight / h);
-          w = Math.round(w * ratio);
-          h = Math.round(h * ratio);
-        }
-
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
-
-        const base64 = canvas.toDataURL('image/jpeg', quality);
-        resolve(base64);
-      };
-      img.onerror = reject;
-      img.src = e.target.result;
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
-// ============================================================
 // OPERAÇÕES DE BANCO DE DADOS (FIRESTORE)
 // ============================================================
 
 // --- ITENS ---
-async function saveItem(itemData) {
-  try {
-    if (itemData.id) {
-      const ref = doc(db, 'items', itemData.id);
-      const updateData = { ...itemData, updatedAt: serverTimestamp() };
-      delete updateData.id;
-      await updateDoc(ref, updateData);
-      showToast('Item atualizado com sucesso!', 'success');
-    } else {
-      const newData = { ...itemData, createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
-      delete newData.id;
-      await addDoc(collection(db, 'items'), newData);
-      showToast('Item cadastrado com sucesso!', 'success');
-    }
-  } catch (error) {
-    console.error('Erro ao salvar item:', error);
-    showToast('Erro ao salvar item. Será sincronizado quando houver conexão.', 'warning');
+// Monta o registro de uma movimentação (com estoque antes/depois para os relatórios)
+function movementData(item, itemId, type, quantity, stockBefore, stockAfter, lotNumber = '', note = '') {
+  const now = new Date();
+  return {
+    itemId, itemName: item.name, type, quantity,
+    category: item.category || '', unit: item.unit || 'un',
+    stockBefore, stockAfter,
+    responsible: getResponsible(),
+    shift: getShift(),
+    timestamp: Timestamp.fromDate(now), // horário em que ocorreu, mesmo offline
+    dayOfWeek: now.getDay(),
+    weekNumber: getWeekNumber(now),
+    lotNumber,
+    anomalyNote: note
+  };
+}
+
+function saveItem(itemData) {
+  const data = { ...itemData, updatedAt: serverTimestamp() };
+  delete data.id;
+  const existing = items.find(i => i.id === itemData.id);
+  const ref = itemData.id ? doc(db, 'items', itemData.id) : doc(collection(db, 'items'));
+  const before = existing?.currentStock || 0;
+  const after = data.currentStock ?? before;
+  const ops = [];
+  if (itemData.id) ops.push(['update', ref, data]);
+  else ops.push(['set', ref, { ...data, createdAt: serverTimestamp() }]);
+  // Cadastro e correções manuais entram no histórico como "ajuste"
+  if (after !== before) {
+    ops.push(['set', doc(collection(db, 'movements')), movementData(
+      { ...existing, ...data }, ref.id, 'ajuste', after - before, before, after, '',
+      itemData.id ? 'Correção manual do estoque' : 'Estoque inicial do cadastro')]);
   }
+  return save(ops, itemData.id ? 'Item atualizado com sucesso!' : 'Item cadastrado com sucesso!');
 }
 
 async function deleteItem(itemId) {
   try {
-    await deleteDoc(doc(db, 'items', itemId));
+    deleteDoc(doc(db, 'items', itemId)).catch(writeError);
     showToast('Item removido.', 'info');
   } catch (error) {
     console.error('Erro ao deletar:', error);
@@ -274,6 +253,7 @@ function subscribeToItems() {
   const q = query(collection(db, 'items'), orderBy('name'));
   onSnapshot(q, (snapshot) => {
     items = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    app.items = items;
     renderCurrentView();
   }, (error) => {
     console.error('Erro ao escutar itens:', error);
@@ -283,7 +263,7 @@ function subscribeToItems() {
 function subscribeToMovements() {
   const q = query(collection(db, 'movements'), orderBy('timestamp', 'desc'), limit(500));
   onSnapshot(q, (snapshot) => {
-    movements = snapshot.docs.map(d => {
+    allMovements = snapshot.docs.map(d => {
       const data = d.data();
       return {
         id: d.id,
@@ -291,9 +271,36 @@ function subscribeToMovements() {
         timestamp: data.timestamp?.toDate ? data.timestamp.toDate() : new Date(data.timestamp || Date.now())
       };
     });
-    renderCurrentView();
+    applyHistoryStart();
   }, (error) => {
     console.error('Erro ao escutar movimentações:', error);
+  });
+}
+
+// Só considera o período atual do histórico (após o último reinício)
+function applyHistoryStart() {
+  movements = app.historyStart ? allMovements.filter(m => m.timestamp >= app.historyStart) : allMovements;
+  renderCurrentView();
+}
+
+// Dados das novas funções
+function subscribeToExtras() {
+  let warned = false;
+  const listen = (name, apply) => onSnapshot(collection(db, name), (snapshot) => {
+    apply(snapshot.docs.map(d => ({ ...d.data(), id: d.id })));
+  }, (error) => {
+    console.error(`Erro ao escutar ${name}:`, error);
+    if (error.code === 'permission-denied' && !warned) {
+      warned = true;
+      document.getElementById('db-warning').classList.remove('hidden');
+    }
+  });
+  listen('categories', docs => { setCategoryDocs(docs); renderCurrentView(); });
+  listen('baseItems', docs => { setBaseItemDocs(docs); renderCurrentView(); });
+  listen('orders', docs => { setOrderDocs(docs); renderCurrentView(); });
+  listen('settings', docs => {
+    app.historyStart = toDate(docs.find(d => d.id === 'app')?.historyStartAt);
+    applyHistoryStart();
   });
 }
 
@@ -306,23 +313,9 @@ async function recordMovement(itemId, itemName, type, quantity, lotNumber = '') 
       return false;
     }
 
-    const now = new Date();
-    const movData = {
-      itemId, itemName, type, quantity,
-      responsible: getResponsible(),
-      shift: getShift(),
-      timestamp: serverTimestamp(),
-      dayOfWeek: now.getDay(),
-      weekNumber: getWeekNumber(now),
-      lotNumber: lotNumber,
-      anomalyNote: ''
-    };
-
-    await addDoc(collection(db, 'movements'), movData);
-
     // Atualizar estoque do item
     let newStock = item.currentStock || 0;
-    let updatedLots = [...(item.lots || [])];
+    let updatedLots = (item.lots || []).map(lot => ({ ...lot }));
 
     if (type === 'saida') {
       newStock = Math.max(0, newStock - quantity);
@@ -354,14 +347,16 @@ async function recordMovement(itemId, itemName, type, quantity, lotNumber = '') 
       }
     }
 
-    await updateDoc(doc(db, 'items', itemId), {
-      currentStock: newStock,
-      lots: updatedLots,
-      updatedAt: serverTimestamp()
-    });
+    // Movimentação e novo estoque são gravados juntos (também offline)
+    const before = item.currentStock || 0;
+    const ok = save([
+      ['set', doc(collection(db, 'movements')), movementData({ ...item, name: itemName }, itemId, type, quantity, before, newStock, lotNumber)],
+      ['update', doc(db, 'items', itemId), { currentStock: newStock, lots: updatedLots, updatedAt: serverTimestamp() }]
+    ]);
+    if (!ok) return false;
 
     const typeText = type === 'saida' ? 'Saída' : 'Entrada';
-    showToast(`${typeText}: ${quantity}x ${itemName}`, type === 'saida' ? 'info' : 'success');
+    showToast(`${typeText}: ${quantity}x ${esc(itemName)}`, type === 'saida' ? 'info' : 'success');
     return true;
   } catch (error) {
     console.error('Erro na movimentação:', error);
@@ -402,10 +397,7 @@ async function saveAnomalyNote(itemId, note) {
       m.type === 'saida' &&
       m.timestamp >= today
     );
-    for (const mov of todayMoves) {
-      await updateDoc(doc(db, 'movements', mov.id), { anomalyNote: note });
-    }
-    showToast('Justificativa salva.', 'success');
+    save(todayMoves.map(mov => ['update', doc(db, 'movements', mov.id), { anomalyNote: note }]), 'Justificativa salva.');
   } catch (error) {
     console.error('Erro ao salvar justificativa:', error);
     showToast('Erro ao salvar justificativa.', 'error');
@@ -768,16 +760,21 @@ function switchTab(tabName) {
   if (tabName === 'inicio') renderDashboard();
   else if (tabName === 'estoque') renderStockGrid();
   else if (tabName === 'sugestoes') renderSuggestions();
-  else if (tabName === 'relatorios') renderCharts();
+  else if (tabName === 'relatorios') renderReports();
   else if (tabName === 'historico') renderHistory();
+  else if (tabName === 'pedidos') renderOrders();
+  else if (tabName === 'base') renderBaseItems();
 }
 
 function renderCurrentView() {
+  app.watchers.forEach(redraw => redraw());
   if (currentTab === 'inicio') renderDashboard();
   else if (currentTab === 'estoque') renderStockGrid();
   else if (currentTab === 'sugestoes') renderSuggestions();
-  else if (currentTab === 'relatorios') renderCharts();
+  else if (currentTab === 'relatorios') renderReports();
   else if (currentTab === 'historico') renderHistory();
+  else if (currentTab === 'pedidos') renderOrders();
+  else if (currentTab === 'base') renderBaseItems();
 }
 
 // ============================================================
@@ -799,21 +796,22 @@ function getExpiryStatus(lots) {
 }
 
 function getStockLevel(current, min) {
-  if (current === 0) return { class: 'text-red-700 bg-red-50', label: 'ZERADO' };
-  if (current <= min) return { class: 'text-red-600 bg-red-50', label: 'CRÍTICO' };
-  if (current <= min * 2) return { class: 'text-amber-600 bg-amber-50', label: 'BAIXO' };
+  if (current === 0) return { class: 'text-red-700 bg-red-50', label: '⛔ SEM ESTOQUE' };
+  if (current <= min) return { class: 'text-red-600 bg-red-50', label: '🔴 ESTOQUE BAIXO' };
+  if (current <= min * 2) return { class: 'text-amber-600 bg-amber-50', label: 'ATENÇÃO' };
   return { class: 'text-emerald-600 bg-emerald-50', label: 'OK' };
 }
 
 function renderStockGrid() {
   if (!DOM.stockGrid) return;
+  refreshSelect(DOM.stockFilterCategory, { all: categoryOptions('', { all: true }) });
   const searchTerm = (DOM.stockSearch?.value || '').toLowerCase().trim();
   const categoryFilter = DOM.stockFilterCategory?.value || '';
   const sortBy = DOM.stockSort?.value || 'name';
 
   let filtered = items.filter(item => {
     const matchName = !searchTerm || item.name.toLowerCase().includes(searchTerm);
-    const matchCat = !categoryFilter || item.category === categoryFilter;
+    const matchCat = matchesCategory(item.category, categoryFilter);
     return matchName && matchCat;
   });
 
@@ -840,7 +838,6 @@ function renderStockGrid() {
   }
 
   DOM.stockGrid.innerHTML = filtered.map(item => {
-    const catColor = CATEGORY_COLORS[item.category] || CATEGORY_COLORS['Outros'];
     const expiry = getExpiryStatus(item.lots);
     const stockLevel = getStockLevel(item.currentStock || 0, item.minStock || 0);
     const lots = item.lots || [];
@@ -852,18 +849,18 @@ function renderStockGrid() {
     return `
     <div class="card-item" data-item-id="${item.id}">
       ${item.photo
-        ? `<img src="${item.photo}" alt="${item.name}" class="item-photo" loading="lazy">`
+        ? `<img src="${item.photo}" alt="${esc(item.name)}" class="item-photo" loading="lazy">`
         : `<div class="item-photo-placeholder">
             <svg class="w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
           </div>`
       }
       <div class="p-3">
         <div class="flex items-start justify-between mb-1.5">
-          <h3 class="font-semibold text-sm text-slate-800 leading-tight flex-1 mr-2">${item.name}</h3>
-          <span class="badge ${catColor.bg} ${catColor.text} flex-shrink-0">${item.category}</span>
+          <h3 class="font-semibold text-sm text-slate-800 leading-tight flex-1 mr-2">${esc(item.name)}</h3>
+          ${categoryBadge(item.category)}
         </div>
 
-        <div class="flex items-center gap-2 mb-2">
+        <div class="flex flex-wrap items-center gap-2 mb-2">
           <div class="flex items-center gap-1 px-2 py-1 rounded-lg ${stockLevel.class} text-xs font-bold">
             <span class="text-lg leading-none">${item.currentStock || 0}</span>
             <span>${item.unit || 'un'}</span>
@@ -872,9 +869,11 @@ function renderStockGrid() {
           <span class="text-xs font-semibold ${stockLevel.class.split(' ')[0]}">${stockLevel.label}</span>
         </div>
 
+        ${item.note ? `<p class="text-xs text-slate-500 mb-2">📝 ${esc(item.note)}</p>` : ''}
+
         ${nearestLot ? `
         <div class="flex items-center gap-2 mb-2 text-xs">
-          ${nearestLot.lotNumber ? `<span class="text-slate-500">Lote: ${nearestLot.lotNumber}</span>` : ''}
+          ${nearestLot.lotNumber ? `<span class="text-slate-500">Lote: ${esc(nearestLot.lotNumber)}</span>` : ''}
           ${expiry.date ? `<span class="badge ${expiryBadgeClass}">${expiry.text}</span>` : ''}
         </div>` : ''}
 
@@ -946,12 +945,12 @@ function renderAnomalyAlerts() {
   DOM.anomalyAlerts.innerHTML = anomalies.map(a => `
     <div class="alert-banner alert-banner-warning mb-2">
       <span class="text-xl flex-shrink-0">📊</span>
-      <div class="flex-1">
-        <p class="text-sm font-semibold mb-1">Consumo atípico: ${a.itemName}</p>
+      <div class="flex-1 min-w-0">
+        <p class="text-sm font-semibold mb-1">Consumo atípico: ${esc(a.itemName)}</p>
         <p class="text-xs mb-2">Hoje: ${a.todayQty} ${a.unit} | Média: ${a.avgQty} ${a.unit} | <strong>+${a.percentAbove}% acima</strong></p>
         <div class="flex items-center gap-2">
-          <input type="text" class="anomaly-justify-input flex-1 text-xs px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50/50 placeholder:text-amber-400"
-            placeholder="Motivo do desvio (opcional): ex. aumento de internações" data-item-id="${a.itemId}" value="${a.existingNote}">
+          <input type="text" class="anomaly-justify-input flex-1 min-w-0 text-xs px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50/50 placeholder:text-amber-400"
+            placeholder="Motivo do desvio (opcional): ex. aumento de internações" data-item-id="${a.itemId}" value="${esc(a.existingNote)}">
           <button class="text-xs bg-amber-700 text-white px-3 py-1.5 rounded-lg hover:bg-amber-800 transition font-medium anomaly-save-btn" data-item-id="${a.itemId}">Salvar</button>
         </div>
       </div>
@@ -988,8 +987,8 @@ function renderExpiryAlerts() {
           return `
           <div class="flex items-center justify-between py-2 px-3 rounded-lg ${exp.status === 'expired' || exp.status === 'critical' ? 'bg-red-50' : 'bg-amber-50'}">
             <div>
-              <span class="text-sm font-medium text-slate-800">${item.name}</span>
-              ${exp.lotNumber ? `<span class="text-xs text-slate-500 ml-2">Lote: ${exp.lotNumber}</span>` : ''}
+              <span class="text-sm font-medium text-slate-800">${esc(item.name)}</span>
+              ${exp.lotNumber ? `<span class="text-xs text-slate-500 ml-2">Lote: ${esc(exp.lotNumber)}</span>` : ''}
             </div>
             <div class="flex items-center gap-2">
               <span class="text-xs text-slate-500">${exp.date ? formatDate(exp.date) : ''}</span>
@@ -999,6 +998,12 @@ function renderExpiryAlerts() {
         }).join('')}
       </div>
     </div>`;
+}
+
+function movementStyle(m) {
+  if (m.type === 'saida') return { label: 'Saída', sign: '-', qty: m.quantity, text: 'text-red-600', bg: 'bg-red-100', badge: 'bg-red-100 text-red-700', path: 'M17 13l-5 5m0 0l-5-5m5 5V6' };
+  if (m.type === 'ajuste') return { label: 'Ajuste', sign: m.quantity < 0 ? '-' : '+', qty: Math.abs(m.quantity), text: 'text-slate-600', bg: 'bg-slate-100', badge: 'bg-slate-100 text-slate-700', path: 'M4 8h16M4 16h16' };
+  return { label: 'Entrada', sign: '+', qty: m.quantity, text: 'text-emerald-600', bg: 'bg-emerald-100', badge: 'bg-emerald-100 text-emerald-700', path: 'M7 11l5-5m0 0l5 5m-5-5v12' };
 }
 
 function renderRecentMovements() {
@@ -1011,20 +1016,20 @@ function renderRecentMovements() {
   }
 
   DOM.recentMovements.innerHTML = recent.map(m => {
-    const isOut = m.type === 'saida';
+    const st = movementStyle(m);
     return `
     <div class="history-item">
-      <div class="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${isOut ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-600'}">
+      <div class="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${st.bg} ${st.text}">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${isOut ? 'M17 13l-5 5m0 0l-5-5m5 5V6' : 'M7 11l5-5m0 0l5 5m-5-5v12'}"/>
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${st.path}"/>
         </svg>
       </div>
       <div class="flex-1 min-w-0">
-        <p class="text-sm font-medium text-slate-800 truncate">${m.itemName}</p>
-        <p class="text-xs text-slate-500">${m.responsible || '-'} · ${m.shift || '-'}</p>
+        <p class="text-sm font-medium text-slate-800 truncate">${esc(m.itemName)}</p>
+        <p class="text-xs text-slate-500">${esc(m.responsible || '-')} · ${m.shift || '-'}</p>
       </div>
       <div class="text-right flex-shrink-0">
-        <span class="text-sm font-bold ${isOut ? 'text-red-600' : 'text-emerald-600'}">${isOut ? '-' : '+'}${m.quantity}</span>
+        <span class="text-sm font-bold ${st.text}">${st.sign}${st.qty}</span>
         <p class="text-xs text-slate-400">${formatDateTime(m.timestamp)}</p>
       </div>
     </div>`;
@@ -1068,8 +1073,8 @@ function renderSuggestions() {
     <div class="suggestion-card mb-3 ${isDismissed ? 'dismissed' : ''}">
       <div class="flex items-start justify-between mb-2">
         <div>
-          <h4 class="font-semibold text-slate-800">${s.itemName}</h4>
-          <span class="badge badge-info">${s.category}</span>
+          <h4 class="font-semibold text-slate-800">${esc(s.itemName)}</h4>
+          <span class="badge badge-info">${esc(s.category || 'Sem categoria')}</span>
         </div>
         <button class="dismiss-suggestion-btn text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition" data-item-id="${s.itemId}" title="${isDismissed ? 'Restaurar' : 'Dispensar'}">
           ${isDismissed
@@ -1114,6 +1119,8 @@ function dismissSuggestion(itemId) {
 // ============================================================
 function renderHistory() {
   if (!DOM.historyList) return;
+  const since = document.getElementById('history-since');
+  since.textContent = app.historyStart ? `Período atual iniciado em ${formatDateTime(app.historyStart)}` : '';
 
   let filtered = [...movements];
   const startDate = DOM.historyDateStart?.value;
@@ -1134,31 +1141,32 @@ function renderHistory() {
 
   if (filtered.length === 0) {
     DOM.historyList.innerHTML = '<p class="text-sm text-slate-400 py-8 text-center">Nenhuma movimentação encontrada.</p>';
+    DOM.btnLoadMore?.classList.add('hidden');
     return;
   }
 
   DOM.historyList.innerHTML = filtered.slice(0, movementsLimit).map(m => {
-    const isOut = m.type === 'saida';
+    const st = movementStyle(m);
     return `
     <div class="history-item">
-      <div class="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${isOut ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-600'}">
+      <div class="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${st.bg} ${st.text}">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${isOut ? 'M17 13l-5 5m0 0l-5-5m5 5V6' : 'M7 11l5-5m0 0l5 5m-5-5v12'}"/>
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${st.path}"/>
         </svg>
       </div>
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-2">
-          <span class="text-sm font-medium text-slate-800 truncate">${m.itemName}</span>
-          <span class="badge ${isOut ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}">${isOut ? 'Saída' : 'Entrada'}</span>
+          <span class="text-sm font-medium text-slate-800 truncate">${esc(m.itemName)}</span>
+          <span class="badge ${st.badge}">${st.label}</span>
         </div>
         <p class="text-xs text-slate-500 mt-0.5">
-          👤 ${m.responsible || '-'} · ${m.shift || '-'} · ${getDayName(m.timestamp)}
-          ${m.lotNumber ? ` · Lote: ${m.lotNumber}` : ''}
+          👤 ${esc(m.responsible || '-')} · ${m.shift || '-'} · ${getDayName(m.timestamp)}
+          ${m.lotNumber ? ` · Lote: ${esc(m.lotNumber)}` : ''}
         </p>
-        ${m.anomalyNote ? `<p class="text-xs text-amber-600 mt-0.5">📝 ${m.anomalyNote}</p>` : ''}
+        ${m.anomalyNote ? `<p class="text-xs text-amber-600 mt-0.5">📝 ${esc(m.anomalyNote)}</p>` : ''}
       </div>
       <div class="text-right flex-shrink-0">
-        <span class="text-base font-bold ${isOut ? 'text-red-600' : 'text-emerald-600'}">${isOut ? '-' : '+'}${m.quantity}</span>
+        <span class="text-base font-bold ${st.text}">${st.sign}${st.qty}</span>
         <p class="text-xs text-slate-400 mt-0.5">${formatDateTime(m.timestamp)}</p>
       </div>
     </div>`;
@@ -1189,7 +1197,7 @@ function exportHistory() {
     formatDateTime(m.timestamp),
     getDayName(m.timestamp),
     m.itemName,
-    m.type === 'saida' ? 'Saída' : 'Entrada',
+    movementStyle(m).label,
     m.quantity,
     m.lotNumber || '',
     m.responsible || '',
@@ -1197,7 +1205,7 @@ function exportHistory() {
     m.anomalyNote || ''
   ]);
 
-  const csvContent = '\uFEFF' + [headers, ...rows].map(r => r.map(c => `"${c}"`).join(';')).join('\n');
+  const csvContent = '\uFEFF' + [headers, ...rows].map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -1209,225 +1217,27 @@ function exportHistory() {
 }
 
 // ============================================================
-// RELATÓRIOS / GRÁFICOS (CHART.JS)
-// ============================================================
-function renderCharts() {
-  renderABCChart();
-  renderMonthlyChart();
-}
-
-function renderABCChart() {
-  if (!DOM.chartABCCanvas) return;
-  const categoryFilter = DOM.reportCategoryFilter?.value || '';
-
-  // Filtrar movimentações de saída
-  let filtered = movements.filter(m => m.type === 'saida');
-  if (categoryFilter) {
-    const catItems = items.filter(i => i.category === categoryFilter).map(i => i.id);
-    filtered = filtered.filter(m => catItems.includes(m.itemId));
-  }
-
-  // Agrupar por item
-  const byItem = {};
-  filtered.forEach(m => {
-    byItem[m.itemName] = (byItem[m.itemName] || 0) + m.quantity;
-  });
-
-  const sorted = Object.entries(byItem).sort((a, b) => b[1] - a[1]);
-  if (sorted.length === 0) {
-    if (chartABC) { chartABC.destroy(); chartABC = null; }
-    return;
-  }
-
-  const total = sorted.reduce((s, [, v]) => s + v, 0);
-  let cumulative = 0;
-  const labels = [];
-  const data = [];
-  const cumulativeData = [];
-  const bgColors = [];
-
-  sorted.forEach(([name, qty]) => {
-    cumulative += qty;
-    const pct = (cumulative / total) * 100;
-    labels.push(name.length > 15 ? name.substring(0, 15) + '...' : name);
-    data.push(qty);
-    cumulativeData.push(Math.round(pct * 10) / 10);
-
-    if (pct <= 80) bgColors.push('#059669');
-    else if (pct <= 95) bgColors.push('#D97706');
-    else bgColors.push('#DC2626');
-  });
-
-  if (chartABC) chartABC.destroy();
-  chartABC = new Chart(DOM.chartABCCanvas, {
-    type: 'bar',
-    data: {
-      labels,
-      datasets: [
-        {
-          label: 'Quantidade',
-          data,
-          backgroundColor: bgColors,
-          borderRadius: 6,
-          order: 2
-        },
-        {
-          label: '% Acumulada',
-          data: cumulativeData,
-          type: 'line',
-          borderColor: '#0891B2',
-          backgroundColor: 'rgba(8,145,178,0.1)',
-          borderWidth: 2,
-          pointRadius: 3,
-          fill: false,
-          yAxisID: 'y1',
-          order: 1
-        }
-      ]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      interaction: { intersect: false, mode: 'index' },
-      scales: {
-        y: { beginAtZero: true, title: { display: true, text: 'Quantidade' } },
-        y1: { position: 'right', min: 0, max: 100, title: { display: true, text: '% Acumulada' },
-          grid: { drawOnChartArea: false },
-          ticks: { callback: v => v + '%' }
-        },
-        x: { ticks: { maxRotation: 45, minRotation: 0, font: { size: 11 } } }
-      },
-      plugins: {
-        legend: { position: 'top', labels: { usePointStyle: true, padding: 15 } },
-        tooltip: {
-          callbacks: {
-            label: (ctx) => {
-              if (ctx.dataset.label === '% Acumulada') return `${ctx.dataset.label}: ${ctx.parsed.y}%`;
-              return `${ctx.dataset.label}: ${ctx.parsed.y} un`;
-            }
-          }
-        }
-      }
-    }
-  });
-}
-
-function renderMonthlyChart() {
-  if (!DOM.chartMonthlyCanvas) return;
-  const categoryFilter = DOM.reportCategoryFilter?.value || '';
-
-  let filtered = movements.filter(m => m.type === 'saida');
-  if (categoryFilter) {
-    const catItems = items.filter(i => i.category === categoryFilter).map(i => i.id);
-    filtered = filtered.filter(m => catItems.includes(m.itemId));
-  }
-
-  // Agrupar por mês (últimos 6 meses)
-  const monthlyData = {};
-  const now = new Date();
-  for (let i = 5; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    monthlyData[key] = { total: 0, byCategory: {} };
-  }
-
-  filtered.forEach(m => {
-    const d = m.timestamp;
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    if (monthlyData[key]) {
-      monthlyData[key].total += m.quantity;
-      const item = items.find(i => i.id === m.itemId);
-      const cat = item?.category || 'Outros';
-      monthlyData[key].byCategory[cat] = (monthlyData[key].byCategory[cat] || 0) + m.quantity;
-    }
-  });
-
-  const labels = Object.keys(monthlyData).map(k => {
-    const [y, m] = k.split('-');
-    return MONTHS_PT[parseInt(m) - 1]?.substring(0, 3) + '/' + y.substring(2);
-  });
-
-  if (chartMonthly) chartMonthly.destroy();
-
-  if (categoryFilter) {
-    // Gráfico simples para uma categoria
-    const data = Object.values(monthlyData).map(v => v.total);
-    chartMonthly = new Chart(DOM.chartMonthlyCanvas, {
-      type: 'bar',
-      data: {
-        labels,
-        datasets: [{
-          label: categoryFilter,
-          data,
-          backgroundColor: '#0891B2',
-          borderRadius: 6
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: { y: { beginAtZero: true } },
-        plugins: { legend: { display: false } }
-      }
-    });
-  } else {
-    // Stacked por categoria
-    const categories = ['Descartáveis', 'Curativos', 'EPIs', 'Medicamentos', 'Outros'];
-    const catColors = ['#3B82F6', '#8B5CF6', '#F59E0B', '#059669', '#94A3B8'];
-    const datasets = categories.map((cat, idx) => ({
-      label: cat,
-      data: Object.values(monthlyData).map(v => v.byCategory[cat] || 0),
-      backgroundColor: catColors[idx],
-      borderRadius: 4
-    }));
-
-    chartMonthly = new Chart(DOM.chartMonthlyCanvas, {
-      type: 'bar',
-      data: { labels, datasets },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } },
-        plugins: { legend: { position: 'top', labels: { usePointStyle: true, padding: 12, font: { size: 11 } } } }
-      }
-    });
-  }
-}
-
-// ============================================================
 // MODAIS
 // ============================================================
-function openItemModal(itemId = null) {
-  if (itemId) {
-    const item = items.find(i => i.id === itemId);
-    if (!item) return;
-    DOM.modalTitle.textContent = 'Editar Item';
-    DOM.itemId.value = item.id;
-    DOM.itemName.value = item.name || '';
-    DOM.itemCategory.value = item.category || 'Descartáveis';
-    DOM.itemUnit.value = item.unit || 'un';
-    DOM.itemStock.value = item.currentStock || 0;
-    DOM.itemMinStock.value = item.minStock || 0;
-    const lots = item.lots || [];
-    DOM.itemLot.value = lots.length > 0 ? lots[0].lotNumber || '' : '';
-    DOM.itemExpiry.value = lots.length > 0 ? lots[0].expiryDate || '' : '';
-    if (item.photo) {
-      DOM.photoPreview.src = item.photo;
-      DOM.photoPreview.classList.remove('hidden');
-      DOM.photoPlaceholder?.classList.add('hidden');
-    } else {
-      DOM.photoPreview.classList.add('hidden');
-      DOM.photoPreview.src = '';
-      DOM.photoPlaceholder?.classList.remove('hidden');
-    }
-  } else {
-    DOM.modalTitle.textContent = 'Novo Item';
-    DOM.itemForm.reset();
-    DOM.itemId.value = '';
-    DOM.photoPreview.classList.add('hidden');
-    DOM.photoPreview.src = '';
-    DOM.photoPlaceholder?.classList.remove('hidden');
-  }
+function openItemModal(itemId = null, preset = null) {
+  const item = itemId ? items.find(i => i.id === itemId) : null;
+  if (itemId && !item) return;
+  DOM.itemForm.reset();
+  const data = item || preset || {};
+  const lot = item?.lots?.[0] || {};
+  DOM.modalTitle.textContent = item ? 'Editar Item' : 'Novo Item';
+  DOM.itemId.value = item?.id || '';
+  DOM.itemName.value = data.name || '';
+  DOM.itemCategory.innerHTML = categoryOptions(data.category || (item || preset ? '' : categoryNameById('antiga-descartaveis')));
+  DOM.itemUnit.innerHTML = unitOptions(data.unit || 'un');
+  DOM.itemStock.value = item?.currentStock || 0;
+  DOM.itemMinStock.value = data.minStock || 0;
+  DOM.itemNote.value = data.note || '';
+  DOM.itemLot.value = lot.lotNumber || '';
+  DOM.itemExpiry.value = lot.expiryDate || '';
+  itemPhotoField.set(data.photo);
+  // Valores ao abrir: permitem saber o que o usuário realmente alterou
+  editingOriginal = item ? { stock: item.currentStock || 0, lot: lot.lotNumber || '', expiry: lot.expiryDate || '' } : null;
   DOM.modalOverlay.classList.add('modal-active');
 }
 
@@ -1435,9 +1245,7 @@ function closeItemModal() {
   DOM.modalOverlay.classList.remove('modal-active');
   DOM.itemForm.reset();
   DOM.itemId.value = '';
-  DOM.photoPreview.classList.add('hidden');
-  DOM.photoPreview.src = '';
-  DOM.photoPlaceholder?.classList.remove('hidden');
+  itemPhotoField.set('');
 }
 
 function openQtyModal(itemId, type) {
@@ -1456,7 +1264,7 @@ function closeQtyModal() {
   DOM.modalQtyOverlay.classList.remove('modal-active');
 }
 
-async function handleSaveItem() {
+function handleSaveItem() {
   const name = DOM.itemName.value.trim();
   if (!name) {
     showToast('Informe o nome do item.', 'error');
@@ -1467,48 +1275,38 @@ async function handleSaveItem() {
     name,
     category: DOM.itemCategory.value,
     unit: DOM.itemUnit.value,
-    currentStock: parseInt(DOM.itemStock.value) || 0,
-    minStock: parseInt(DOM.itemMinStock.value) || 0,
+    currentStock: Math.max(0, parseInt(DOM.itemStock.value) || 0),
+    minStock: Math.max(0, parseInt(DOM.itemMinStock.value) || 0),
+    note: DOM.itemNote.value.trim(),
+    photo: itemPhotoField.get(),
     lots: []
   };
 
-  // Montar lote
   const lotNumber = DOM.itemLot.value.trim();
   const expiryDate = DOM.itemExpiry.value;
-  if (lotNumber || expiryDate) {
-    itemData.lots.push({
-      lotNumber: lotNumber,
-      expiryDate: expiryDate,
-      quantity: itemData.currentStock
-    });
-  }
+  const newLot = { lotNumber, expiryDate, quantity: itemData.currentStock };
 
-  // Foto
-  const photoFile = DOM.itemPhoto.files[0];
-  if (photoFile) {
-    try {
-      itemData.photo = await compressPhoto(photoFile);
-    } catch (err) {
-      console.error('Erro ao comprimir foto:', err);
-      showToast('Erro ao processar foto.', 'warning');
-    }
-  } else if (DOM.itemId.value) {
-    // Manter foto existente no modo edição
-    const existing = items.find(i => i.id === DOM.itemId.value);
-    if (existing?.photo) itemData.photo = existing.photo;
-  }
-
+  const existing = items.find(i => i.id === DOM.itemId.value);
   if (DOM.itemId.value) {
     itemData.id = DOM.itemId.value;
-    // Manter lotes existentes no modo edição, se não alterou
-    const existing = items.find(i => i.id === DOM.itemId.value);
-    if (existing?.lots && existing.lots.length > 0 && !lotNumber && !expiryDate) {
-      itemData.lots = existing.lots;
+    const lotChanged = lotNumber !== editingOriginal.lot || expiryDate !== editingOriginal.expiry;
+    const stockChanged = itemData.currentStock !== editingOriginal.stock;
+    // Se o estoque não foi mexido no formulário, preserva o valor mais recente
+    if (!stockChanged) itemData.currentStock = existing?.currentStock || 0;
+    if (lotChanged && (lotNumber || expiryDate)) {
+      // Atualiza o lote exibido no formulário sem apagar os demais
+      const others = (existing?.lots || []).slice(1);
+      const quantity = others.length ? existing.lots[0].quantity || 0 : itemData.currentStock;
+      itemData.lots = [{ ...newLot, quantity }, ...others];
+    } else {
+      itemData.lots = (existing?.lots || []).map(l => ({ ...l }));
+      if (stockChanged && itemData.lots.length === 1) itemData.lots[0].quantity = itemData.currentStock;
     }
+  } else if (lotNumber || expiryDate) {
+    itemData.lots.push(newLot);
   }
 
-  await saveItem(itemData);
-  closeItemModal();
+  if (saveItem(itemData)) closeItemModal();
 }
 
 async function handleQtyConfirm() {
@@ -1635,21 +1433,6 @@ function setupEventListeners() {
     handleSaveItem();
   });
 
-  // Preview de foto
-  DOM.itemPhoto?.addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      try {
-        const compressed = await compressPhoto(file);
-        DOM.photoPreview.src = compressed;
-        DOM.photoPreview.classList.remove('hidden');
-        DOM.photoPlaceholder?.classList.add('hidden');
-      } catch {
-        showToast('Erro ao carregar foto.', 'error');
-      }
-    }
-  });
-
   // Modal Quantidade
   DOM.btnCancelQty?.addEventListener('click', closeQtyModal);
   DOM.btnConfirmQty?.addEventListener('click', handleQtyConfirm);
@@ -1662,10 +1445,6 @@ function setupEventListeners() {
     if (e.key === 'Enter') handleQtyConfirm();
   });
 
-  // Relatórios
-  DOM.reportMonthFilter?.addEventListener('change', () => renderCharts());
-  DOM.reportCategoryFilter?.addEventListener('change', () => renderCharts());
-
   // Histórico
   DOM.historyDateStart?.addEventListener('change', () => renderHistory());
   DOM.historyDateEnd?.addEventListener('change', () => renderHistory());
@@ -1675,6 +1454,13 @@ function setupEventListeners() {
     movementsLimit += 50;
     renderHistory();
   });
+
+  // Categorias, itens-base, pedidos, relatórios e reinício
+  document.querySelectorAll('[data-open-categories]').forEach(b => b.addEventListener('click', openCategories));
+  document.getElementById('btn-reset-history').addEventListener('click', resetHistory);
+  initBaseItems(preset => openItemModal(null, preset));
+  initOrders();
+  initReports();
 
   // Sugestões
   DOM.suggestionsList?.addEventListener('click', (e) => {
@@ -1749,12 +1535,17 @@ async function initApp() {
   // Prompt de instalação PWA
   handleInstallPrompt();
 
+  // Dados compartilhados com os módulos
+  Object.assign(app, { db, showToast, getResponsible, render: renderCurrentView });
+  itemPhotoField = photoField(DOM.itemPhotoBox);
+
   // Configurar event listeners
   setupEventListeners();
 
   // Iniciar listeners do Firestore
   subscribeToItems();
   subscribeToMovements();
+  subscribeToExtras();
 
   // Carregar feriados (async, sem bloquear)
   loadHolidays().catch(err => console.warn('Falha ao carregar feriados:', err));

@@ -640,3 +640,16 @@ body {
     margin: 0 auto;
   }
 }
+
+/* Sete abas na navegação: ajuste para telas estreitas */
+.nav-btn { min-width: 0; }
+@media (max-width: 479px) {
+  .nav-btn { font-size: 9.5px; padding: 8px 0; letter-spacing: -0.02em; }
+  .nav-btn svg { width: 20px; height: 20px; }
+}
+@media (max-width: 359px) {
+  .nav-btn { font-size: 8px; letter-spacing: -0.04em; }
+}
+
+/* Respeita a classe "hidden" nestes elementos */
+#fab-add-item.hidden, #pwa-install-banner.hidden { display: none; }

@@ -79,6 +79,9 @@
 
   <!-- ============ ALERT BANNERS (Feriados/Logística) ============ -->
   <div id="alert-banners-container" class="max-w-5xl mx-auto px-3 mt-2"></div>
+  <div id="db-warning" class="hidden max-w-5xl mx-auto px-3">
+    <div class="alert-banner alert-banner-danger">⚠️ <div>O banco de dados bloqueou as novas funções (pedidos, categorias, itens-base ou reinício). Atualize as regras do Firestore conforme o arquivo LEIA-ME.</div></div>
+  </div>
 
   <!-- ============ MAIN CONTENT ============ -->
   <main class="main-content max-w-5xl mx-auto px-3 pb-24 pt-2">
@@ -140,13 +143,9 @@
           <input type="search" id="stock-search" placeholder="Buscar item por nome..." class="form-input pl-10 py-2.5" aria-label="Buscar item">
         </div>
         <div class="flex gap-2">
+          <button type="button" data-open-categories class="bg-white border-2 border-slate-200 rounded-xl px-3 text-sm" title="Gerenciar categorias" aria-label="Gerenciar categorias">🏷️</button>
           <select id="stock-filter-category" class="form-input py-2 text-sm flex-1" aria-label="Filtrar por categoria">
             <option value="">Todas as categorias</option>
-            <option value="Descartáveis">Descartáveis</option>
-            <option value="Curativos">Curativos</option>
-            <option value="EPIs">EPIs</option>
-            <option value="Medicamentos">Medicamentos</option>
-            <option value="Outros">Outros</option>
           </select>
           <select id="stock-sort" class="form-input py-2 text-sm flex-1" aria-label="Ordenar por">
             <option value="name">Nome A-Z</option>
@@ -188,18 +187,41 @@
 
     <!-- === SEÇÃO: RELATÓRIOS === -->
     <section id="section-relatorios" class="hidden">
-      <h2 class="text-lg font-bold text-slate-800 mb-3">Relatórios</h2>
+      <div class="flex items-center justify-between gap-2 mb-3">
+        <h2 class="text-lg font-bold text-slate-800">Relatórios</h2>
+        <button id="btn-export-report" class="bg-hospital-600 text-white px-4 py-2 rounded-xl text-sm font-medium hover:bg-hospital-700 transition active:scale-95">📥 Exportar relatório</button>
+      </div>
       <!-- Filtros -->
-      <div class="flex gap-2 mb-4">
-        <input type="month" id="report-month-filter" class="form-input py-2 text-sm flex-1" aria-label="Filtrar por mês">
-        <select id="report-category-filter" class="form-input py-2 text-sm flex-1" aria-label="Filtrar por categoria">
+      <div class="flex gap-2 mb-2">
+        <button type="button" data-period="semanal">Semanal</button>
+        <button type="button" data-period="mensal">Mensal</button>
+        <button type="button" data-period="personalizado">Personalizado</button>
+      </div>
+      <input type="date" id="report-week" class="form-input py-2 text-sm mb-2 hidden" aria-label="Qualquer dia da semana desejada">
+      <input type="month" id="report-month-filter" class="form-input py-2 text-sm mb-2" aria-label="Filtrar por mês">
+      <div id="report-custom" class="flex gap-2 mb-2 hidden">
+        <input type="date" id="report-date-start" class="form-input py-2 text-sm flex-1" aria-label="Início do período">
+        <input type="date" id="report-date-end" class="form-input py-2 text-sm flex-1" aria-label="Fim do período">
+      </div>
+      <div class="flex gap-2 mb-2">
+        <select id="report-category-filter" class="form-input py-2 text-sm flex-1 min-w-0" aria-label="Filtrar por categoria">
           <option value="">Todas as categorias</option>
-          <option value="Descartáveis">Descartáveis</option>
-          <option value="Curativos">Curativos</option>
-          <option value="EPIs">EPIs</option>
-          <option value="Medicamentos">Medicamentos</option>
-          <option value="Outros">Outros</option>
         </select>
+        <select id="report-item-filter" class="form-input py-2 text-sm flex-1 min-w-0" aria-label="Filtrar por item">
+          <option value="">Todos os itens</option>
+        </select>
+      </div>
+      <p id="report-period-label" class="text-xs text-slate-500 mb-3"></p>
+      <div id="report-summary" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4"></div>
+
+      <div class="bg-white rounded-2xl shadow-sm p-4 mb-4">
+        <h3 class="text-sm font-semibold text-slate-700 mb-2">Consumo por item no período</h3>
+        <div id="report-table"></div>
+      </div>
+
+      <div class="bg-white rounded-2xl shadow-sm p-4 mb-4">
+        <h3 class="text-sm font-semibold text-slate-700 mb-3">Evolução do consumo</h3>
+        <div class="chart-container"><canvas id="chart-evolution"></canvas></div>
       </div>
 
       <!-- Gráfico Curva ABC -->
@@ -237,12 +259,14 @@
           <option value="">Todos</option>
           <option value="saida">Saídas</option>
           <option value="entrada">Entradas</option>
+          <option value="ajuste">Ajustes</option>
         </select>
         <button id="btn-export-history" class="bg-hospital-600 text-white px-4 py-2 rounded-xl text-sm font-medium hover:bg-hospital-700 transition active:scale-95 flex items-center gap-1.5" title="Exportar CSV">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
           CSV
         </button>
       </div>
+      <p id="history-since" class="text-xs text-slate-500 mb-2"></p>
       <!-- Lista -->
       <div class="bg-white rounded-2xl shadow-sm overflow-hidden">
         <div id="history-list">
@@ -254,6 +278,38 @@
           Carregar mais...
         </button>
       </div>
+      <button id="btn-reset-history" class="w-full mt-6 py-3 px-4 rounded-xl border-2 border-red-200 bg-red-50 text-red-700 font-semibold text-sm hover:bg-red-100 transition">⚠️ REINICIAR HISTÓRICO E RELATÓRIOS</button>
+    </section>
+
+    <!-- === SEÇÃO: PEDIDOS === -->
+    <section id="section-pedidos" class="hidden">
+      <div class="flex items-center justify-between gap-2 mb-3">
+        <h2 class="text-lg font-bold text-slate-800">📦 Pedidos realizados</h2>
+        <button id="btn-new-order" class="bg-hospital-600 text-white px-4 py-2 rounded-xl text-sm font-medium hover:bg-hospital-700 transition active:scale-95">+ Novo pedido</button>
+      </div>
+      <div class="flex gap-2 mb-3">
+        <button type="button" data-order-filter="">Todos</button>
+        <button type="button" data-order-filter="pendente">Pendentes</button>
+        <button type="button" data-order-filter="entregue">Entregues</button>
+      </div>
+      <div id="orders-list"></div>
+    </section>
+
+    <!-- === SEÇÃO: ITENS-BASE === -->
+    <section id="section-base" class="hidden">
+      <div class="flex items-center justify-between gap-2 mb-3">
+        <h2 class="text-lg font-bold text-slate-800">📋 Itens-base</h2>
+        <button id="btn-new-base" class="bg-hospital-600 text-white px-4 py-2 rounded-xl text-sm font-medium hover:bg-hospital-700 transition active:scale-95">+ Item-base</button>
+      </div>
+      <input type="search" id="base-search" placeholder="Buscar item-base..." class="form-input py-2.5 mb-2" aria-label="Buscar item-base">
+      <div class="flex gap-2 mb-2">
+        <select id="base-filter-category" class="form-input py-2 text-sm flex-1 min-w-0" aria-label="Filtrar itens-base por categoria">
+          <option value="">Todas as categorias</option>
+        </select>
+        <button type="button" data-open-categories class="bg-white border-2 border-slate-200 rounded-xl px-3 text-sm font-medium text-slate-600 whitespace-nowrap">🏷️ Categorias</button>
+      </div>
+      <p id="base-count" class="text-xs text-slate-400 mb-2"></p>
+      <div id="base-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
     </section>
   </main>
 
@@ -272,6 +328,14 @@
       <button class="nav-btn" data-tab="estoque" aria-label="Estoque">
         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
         <span>Estoque</span>
+      </button>
+      <button class="nav-btn" data-tab="pedidos" aria-label="Pedidos">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
+        <span>Pedidos</span>
+      </button>
+      <button class="nav-btn" data-tab="base" aria-label="Itens-base">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9h6m-6-4h6m-6 8h4"/></svg>
+        <span>Itens-base</span>
       </button>
       <button class="nav-btn" data-tab="sugestoes" aria-label="Sugestões">
         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
@@ -302,23 +366,8 @@
       <form id="item-form" class="space-y-4" novalidate>
         <input type="hidden" id="item-id">
 
-        <!-- Foto -->
-        <div>
-          <label class="form-label">Foto do Item</label>
-          <div class="flex items-center gap-4">
-            <div id="photo-preview-container" class="w-20 h-20 rounded-xl bg-slate-100 flex items-center justify-center overflow-hidden border-2 border-dashed border-slate-300">
-              <img id="photo-preview" src="" alt="" class="w-full h-full object-cover hidden">
-              <svg id="photo-placeholder" class="w-8 h-8 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-            </div>
-            <div class="flex-1">
-              <label for="item-photo" class="block cursor-pointer bg-hospital-50 hover:bg-hospital-100 text-hospital-700 text-sm font-medium py-2.5 px-4 rounded-xl text-center transition border border-hospital-200">
-                📷 Escolher / Tirar Foto
-              </label>
-              <input type="file" id="item-photo" accept="image/*" capture="environment" class="hidden">
-              <p class="text-xs text-slate-400 mt-1">Máx. 400x400px, comprimida automaticamente</p>
-            </div>
-          </div>
-        </div>
+        <!-- Foto: câmera ou galeria (fotos.js) -->
+        <div id="item-photo-field"></div>
 
         <!-- Nome -->
         <div>
@@ -330,22 +379,11 @@
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label for="item-category" class="form-label">Categoria</label>
-            <select id="item-category" class="form-input">
-              <option value="Descartáveis">Descartáveis</option>
-              <option value="Curativos">Curativos</option>
-              <option value="EPIs">EPIs</option>
-              <option value="Medicamentos">Medicamentos</option>
-              <option value="Outros">Outros</option>
-            </select>
+            <select id="item-category" class="form-input"></select>
           </div>
           <div>
             <label for="item-unit" class="form-label">Unidade</label>
-            <select id="item-unit" class="form-input">
-              <option value="un">Unidade (un)</option>
-              <option value="cx">Caixa (cx)</option>
-              <option value="pct">Pacote (pct)</option>
-              <option value="frasco">Frasco</option>
-            </select>
+            <select id="item-unit" class="form-input"></select>
           </div>
         </div>
 
@@ -371,6 +409,11 @@
             <label for="item-expiry" class="form-label">Data de Validade</label>
             <input type="date" id="item-expiry" class="form-input">
           </div>
+        </div>
+
+        <div>
+          <label for="item-note" class="form-label">Observação</label>
+          <textarea id="item-note" class="form-input" rows="2"></textarea>
         </div>
 
         <!-- Botões -->

@@ -1,21 +1,37 @@
-const CACHE_NAME = 'hospital-estoque-v1';
+const CACHE_NAME = 'hospital-estoque-v2';
 const STATIC_ASSETS = [
   './',
   './index.html',
   './style.css',
   './app.js',
+  './comum.js',
+  './categorias.js',
+  './catalogo.js',
+  './fotos.js',
+  './itens-base.js',
+  './pedidos.js',
+  './relatorios.js',
+  './reinicio.js',
+  './xlsx.js',
   './manifest.json',
   'https://cdn.tailwindcss.com',
   'https://cdn.jsdelivr.net/npm/chart.js@4'
 ];
 
+const LOCAL_ASSETS = STATIC_ASSETS.filter(url => url.startsWith('./'));
+const EXTERNAL_ASSETS = [
+  ...STATIC_ASSETS.filter(url => !url.startsWith('./')),
+  'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js',
+  'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js'
+];
+
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => {
-      return cache.addAll(STATIC_ASSETS).catch(err => {
-        console.warn('Falha ao cachear alguns assets:', err);
-        return cache.addAll(['./', './index.html', './style.css', './app.js', './manifest.json']);
-      });
+    caches.open(CACHE_NAME).then(async cache => {
+      // Arquivos do app direto da rede (ignora o cache HTTP do navegador)
+      await cache.addAll(LOCAL_ASSETS.map(url => new Request(url, { cache: 'reload' })));
+      await Promise.all(EXTERNAL_ASSETS.map(url =>
+        cache.add(url).catch(err => console.warn('Falha ao cachear:', url, err))));
     })
   );
   self.skipWaiting();
@@ -53,6 +69,23 @@ self.addEventListener('fetch', event => {
           return response;
         })
         .catch(() => caches.match(event.request))
+    );
+    return;
+  }
+
+  // Arquivos do próprio app: rede primeiro (para receber atualizações), cache offline
+  if (url.origin === self.location.origin && event.request.method === 'GET') {
+    event.respondWith(
+      fetch(event.request, { cache: 'no-cache' })
+        .then(response => {
+          if (response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+          }
+          return response;
+        })
+        .catch(() => caches.match(event.request).then(cached =>
+          cached || (event.request.mode === 'navigate' ? caches.match('./index.html') : Response.error())))
     );
     return;
   }
